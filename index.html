@@ -1,0 +1,132 @@
+<!-- ... existing code ... -->
+        let ultronModeEnabled = localStorage.getItem('jarvis_hrz_ultron_mode') === 'true';
+        let audioCtxUnlocked = false;
+        let fallbackAudioTimer = null;
+        let nativeBridgeSpeaking = false;
+
+        function tryNativeApkSpeak(text, onDone) {
+            try {
+                const pitch = ultronModeEnabled ? 0.66 : 0.82;
+                const rate = ultronModeEnabled ? 0.91 : 0.96;
+                if (window.AndroidTTS && typeof window.AndroidTTS.speak === 'function') {
+                    nativeBridgeSpeaking = true;
+                    window.AndroidTTS.speak(text, 'es-ES', rate, pitch);
+                    setTimeout(() => { nativeBridgeSpeaking = false; if (onDone) onDone(); }, Math.max(900, text.length * 55));
+                    return true;
+                }
+                if (window.JarvisTTS && typeof window.JarvisTTS.speak === 'function') {
+                    nativeBridgeSpeaking = true;
+                    window.JarvisTTS.speak(text);
+                    setTimeout(() => { nativeBridgeSpeaking = false; if (onDone) onDone(); }, Math.max(900, text.length * 55));
+                    return true;
+                }
+                if (window.Capacitor?.Plugins?.TextToSpeech?.speak) {
+                    nativeBridgeSpeaking = true;
+                    window.Capacitor.Plugins.TextToSpeech.speak({
+                        text,
+                        lang: 'es-ES',
+                        rate,
+                        pitch,
+                        volume: 1.0
+                    }).finally(() => {
+                        nativeBridgeSpeaking = false;
+                        if (onDone) onDone();
+                    });
+                    return true;
+                }
+            } catch (e) {
+                nativeBridgeSpeaking = false;
+                console.warn('Puente TTS nativo no disponible:', e);
+            }
+            return false;
+        }
+        function applyUltronMode(enabled, persist = true) {
+<!-- ... existing code ... -->
+        function syncOrbState() {
+            const btn = document.getElementById('jarvis-orb-trigger');
+            const label = document.getElementById('jarvis-orb-status');
+            const speaking = nativeBridgeSpeaking || Boolean(window.speechSynthesis && window.speechSynthesis.speaking);
+            const prefix = ultronModeEnabled ? 'U.L.T.R.O.N.' : 'J.A.R.V.I.S.';
+<!-- ... existing code ... -->
+        const _baseSpeakText = speakText;
+        speakText = function (text) {
+            unlockAudioContext();
+            if (!voiceEnabled) {
+                scheduleHandsFreeRestart();
+                return;
+            }
+            const cleanText = sanitizeSpeechText(text);
+            if (!cleanText) {
+                scheduleHandsFreeRestart();
+                return;
+            }
+
+            stopJarvisSpeech();
+
+            // 1. Intentar puente nativo del APK (WebView / Capacitor)
+            if (tryNativeApkSpeak(cleanText, () => { syncOrbState(); scheduleHandsFreeRestart(); })) {
+                syncOrbState();
+                return;
+            }
+
+            const hasTts = 'speechSynthesis' in window && typeof SpeechSynthesisUtterance === 'function';
+            if (!hasTts) {
+                playFallbackPulse(500);
+                syncOrbState();
+                fallbackAudioTimer = setTimeout(() => {
+                    syncOrbState();
+                    scheduleHandsFreeRestart();
+                }, 900);
+                return;
+            }
+
+            // 2. Intentar speechSynthesis incluso si getVoices() viene vacío al inicio (carga tardía en Android WebView)
+            try {
+                const utter = new SpeechSynthesisUtterance(cleanText);
+                const chosen = pickJarvisVoice();
+                if (chosen) {
+                    utter.voice = chosen;
+                    utter.lang = chosen.lang || 'es-ES';
+                } else {
+                    utter.lang = 'es-ES';
+                }
+                utter.pitch = ultronModeEnabled ? 0.66 : 0.82;
+                utter.rate = ultronModeEnabled ? 0.91 : 0.96;
+                utter.volume = 1;
+                utter.onstart = () => {
+                    if (fallbackAudioTimer) {
+                        clearTimeout(fallbackAudioTimer);
+                        fallbackAudioTimer = null;
+                    }
+                    syncOrbState();
+                };
+                utter.onend = () => {
+                    syncOrbState();
+                    scheduleHandsFreeRestart();
+                };
+                utter.onerror = () => {
+                    playFallbackPulse(350);
+                    syncOrbState();
+                    scheduleHandsFreeRestart();
+                };
+                window.speechSynthesis.speak(utter);
+
+                // Si el WebView no dispara onstart tras 700 ms, emitir pulso de respaldo
+                fallbackAudioTimer = setTimeout(() => {
+                    if (!(window.speechSynthesis && window.speechSynthesis.speaking)) {
+                        playFallbackPulse(450);
+                    }
+                }, 700);
+            } catch (e) {
+                playFallbackPulse(400);
+                _baseSpeakText(text);
+            }
+            syncOrbState();
+        };
+<!-- ... existing code ... -->
+            const startupMsg = 'Sistemas restaurados. Núcleo visual, voz y cámara listos';
+            appendChatMessage('jarvis', formatJarvisReply(startupMsg));
+        });
+    </script>
+</body>
+</html>
